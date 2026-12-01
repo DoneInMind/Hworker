@@ -1,0 +1,9 @@
+sqlalchemy>=2
+mergedeep
+pytimeparse
+tomli-w
+pytest
+
+# для сборки отчёта (tools/build_light_report.py)
+pillow
+python-docx
