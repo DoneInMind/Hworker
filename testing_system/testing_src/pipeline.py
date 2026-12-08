@@ -257,6 +257,8 @@ def diagnose_task(task: str, kind: str = "preliminary") -> list:
 
     pool = search(Pool, Criteria("ID", "==", run_.pool_ID), first=True)
     if pool is not None:
+        if not pool.entries:
+            issues.append("tests")
         for input_hash in pool.entries:
             status = search(TestStatus, Criteria("input_hash", "==", input_hash), first=True)
             if status is None or status.status != "valid":

@@ -97,7 +97,14 @@ def run_validators(solution: Solution) -> list:
     return results
 
 
-def run_task_hworker(task: str, kind: str = "preliminary", runner=None, reference_user: str = None, settings: dict = None):
+def run_task_hworker(
+    task: str,
+    kind: str = "preliminary",
+    runner=None,
+    reference_user: str = None,
+    settings: dict = None,
+    diagnostics: bool = False,
+):
     """Входная точка модуля для старых объектов HWorker.
 
     Берёт Homework задачи из депота, строит TestPackage из Homework
@@ -127,7 +134,7 @@ def run_task_hworker(task: str, kind: str = "preliminary", runner=None, referenc
         hw.USER_ID: make.get_solution(hw) for hw in homeworks if hw.USER_ID != ref
     }
 
-    summary = run_task(task, kind, runner, package, solutions)
+    summary = run_task(task, kind, runner, package, solutions, diagnostics=diagnostics)
     for solution in student_solutions.values():
         if solution is not None:
             run_validators(solution)
