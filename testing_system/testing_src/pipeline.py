@@ -83,12 +83,30 @@ def interpret_pair(user, task, package, sol_h, in_h, result, expected, limits, p
     return verdict, fact_computed, outcome_computed
 
 
+def limits_from_settings(package) -> Limits:
+    settings = getattr(package, "settings", None)
+    settings = settings if isinstance(settings, dict) else {}
+
+    def number(key, default, cast):
+        try:
+            return cast(settings.get(key, default))
+        except (TypeError, ValueError):
+            return default
+
+    return Limits(
+        time=number("time_limit", 1.0, float),
+        memory=number("resource_limit", 0, int),
+        output=number("output_limit", 0, int),
+        wall=number("wall_limit", 0.0, float),
+    )
+
+
 def run_task(task: str, kind: str = "preliminary", runner=None, package=None, solutions=None) -> TaskSummary:
     if package is None:
         raise ValueError("package is required")
 
     runner = runner or StubRunner()
-    limits = Limits()
+    limits = limits_from_settings(package)
     cmp = ids.compare_hash("exact", 1e-6)
     env_h = environment_hash(runner, limits)
     summary = TaskSummary(task, kind)
