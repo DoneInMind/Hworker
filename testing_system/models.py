@@ -1,7 +1,7 @@
-# ---------------------------------------------------------------------------
-# Testing system models (hworker.testing).
-# Фрагмент для hworker/depot/database/models.py (Base/типы/Index импортированы выше).
-# ---------------------------------------------------------------------------
+
+
+
+
 
 
 class TestPackage(Base):
@@ -69,6 +69,20 @@ class TestStatus(Base):
     status: Mapped[str] = mapped_column(String)
     reason: Mapped[str] = mapped_column(String)
     expected_output: Mapped[bytes] = mapped_column(LargeBinary)
+
+
+class TestValidation(Base):
+    __tablename__ = "test_validation"
+    __test__ = False
+    __table_args__ = (
+        Index("ix_test_validation_input_hash", "input_hash"),
+        Index("ix_test_validation_validator_hash", "validator_hash"),
+    )
+
+    input_hash: Mapped[str] = mapped_column(String)
+    validator_hash: Mapped[str] = mapped_column(String)
+    status: Mapped[str] = mapped_column(String)
+    reason: Mapped[str] = mapped_column(String)
 
 
 class RunResult(Base):

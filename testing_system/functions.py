@@ -35,12 +35,13 @@ _object_to_model_class: dict[type[objects.StoreObject], type[Base]] = {
     objects.Formula: Formula,
     objects.FinalScore: FinalScore,
     objects.UpdateTime: UpdateTime,
-    # Testing system
+
     objects.TestPackage: TestPackage,
     objects.PackageStatus: PackageStatus,
     objects.ParseReport: ParseReport,
     objects.TestCase: TestCase,
     objects.TestStatus: TestStatus,
+    objects.TestValidation: TestValidation,
     objects.RunResult: RunResult,
     objects.Outcome: Outcome,
     objects.Verdict: Verdict,
@@ -123,14 +124,14 @@ def store(obj: ObjectSuccessor) -> None:
             model_obj: Base = _translate_object_to_model(obj)
 
             if obj._is_versioned:
-                # should delete by obj.ID and obj.timestamp
+
                 search_result = (
                     session.query(type(model_obj))
                     .where(type(model_obj).ID == obj.ID, type(model_obj).timestamp == obj.timestamp)
                     .first()
                 )
             else:
-                # should delete by obj.ID
+
                 search_result = session.query(type(model_obj)).where(type(model_obj).ID == obj.ID).first()
 
             if search_result:
@@ -201,7 +202,7 @@ def search(
             search_result = search_result.filter(*list(map(functools.partial(_parse_criteria, model_type), criteria)))
 
         if actual and obj_type().is_versioned():
-            # wrap base query and subquery and then execute group_by on it for getting most old object
+
             search_result = session.query(search_result.subquery()).group_by("ID")
 
         translator = functools.partial(_create_object, return_type=obj_type, return_fields=return_fields)

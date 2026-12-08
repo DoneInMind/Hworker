@@ -10,15 +10,18 @@ def _strip_prefix(files: dict, prefix: str) -> dict:
     return {k[len(prefix):]: v for k, v in files.items() if k.startswith(prefix)}
 
 
-def make_package(task: str, files: dict[str, bytes], settings: dict) -> TestPackage:
-    reference = _strip_prefix(files, "reference/")
+def reference_files(files: dict) -> dict:
+    if not isinstance(files, dict):
+        return {}
+    return _strip_prefix(files, "reference/")
+
+
+def make_package(task: str, files: dict, settings: dict) -> TestPackage:
+    files = files if isinstance(files, dict) else {}
+    reference = reference_files(files)
     validator = {"validator.py": files["validator.py"]} if "validator.py" in files else {}
-    ref_tests = {
-        k[len("tests/"):-3]: v for k, v in files.items() if k.startswith("tests/") and k.endswith(".in")
-    }
-    negatives = {
-        k[len("negative/"):-3]: v for k, v in files.items() if k.startswith("negative/") and k.endswith(".in")
-    }
+    ref_tests = {k[len("tests/"):]: v for k, v in files.items() if k.startswith("tests/") and k.endswith(".in")}
+    negatives = {k[len("negative/"):]: v for k, v in files.items() if k.startswith("negative/")}
     rh = ids.reference_hash(reference)
     qh = ids.validator_hash(validator)
     sh = ids.settings_hash(settings)

@@ -37,7 +37,7 @@ def recipe_key(tag: str, *parts) -> str:
     return digest(json.dumps([tag, *parts], ensure_ascii=False, sort_keys=False).encode())
 
 
-# --- компонентные хэши (листья) ---
+
 
 def reference_hash(files: dict[str, bytes]) -> str:
     return files_digest(files, "prog.py")
@@ -75,7 +75,7 @@ def package_tag(ref_h: str, val_h: str, set_h: str, ref_tests_h: str, neg_h: str
     return recipe_key("package", ref_h, val_h, set_h, ref_tests_h, neg_h)
 
 
-# --- хэши значений ---
+
 
 def expected_value_hash(stdout: bytes) -> str:
     return digest(stdout)
@@ -91,7 +91,7 @@ def run_value_hash(termination: str, exit_code: int, stdout_hash: str, failure_c
     )
 
 
-# --- ключи производных объектов ---
+
 
 def expected_key(in_h: str, ref_h: str, lim_h: str, env_h: str) -> str:
     return recipe_key("exp", in_h, ref_h, lim_h, env_h)
@@ -101,8 +101,14 @@ def validity_key(in_h: str, val_h: str, lim_h: str, env_h: str) -> str:
     return recipe_key("val", in_h, val_h, lim_h, env_h)
 
 
-def status_key(in_h: str, dec_h: str, exp_h: str) -> str:
+def status_key(in_h: str, dec_h: str, exp_h: str, val_h: str = "") -> str:
+    if val_h:
+        return recipe_key("status", in_h, dec_h, exp_h, val_h)
     return recipe_key("status", in_h, dec_h, exp_h)
+
+
+def validation_key(val_h: str, in_h: str) -> str:
+    return recipe_key("tvalidation", val_h, in_h)
 
 
 def run_key(prog_h: str, in_h: str, lim_h: str, env_h: str) -> str:
@@ -110,13 +116,13 @@ def run_key(prog_h: str, in_h: str, lim_h: str, env_h: str) -> str:
 
 
 def verdict_key(user: str, task: str, sol_h: str, in_h: str) -> str:
-    # Факт-вердикт: только provenance (кто/какое решение/какой вход).
-    # Сама строка вердикта — в Outcome по сигнатуре (run, expected, compare).
+
+
     return recipe_key("verdict", user, task, sol_h, in_h)
 
 
 def outcome_key(run_h: str, exp_h: str, cmp_h: str) -> str:
-    # Чистая интерпретация: (run_value, expected_value, compare) -> verdict.
+
     return recipe_key("outcome", run_h, exp_h, cmp_h)
 
 
@@ -131,7 +137,7 @@ def round_digest(pkg_h: str, env_h: str, pool, solutions) -> str:
     )
 
 
-# --- человекочитаемые ID (provenance, не ключи кэша) ---
+
 
 def package_id(task: str, tag: str) -> str:
     return f"{task}@{tag}"

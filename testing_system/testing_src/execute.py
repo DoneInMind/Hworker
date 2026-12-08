@@ -22,6 +22,7 @@ def to_raw(result: RunResult) -> RawResult:
         max_rss=result.max_rss,
         stdout=result.stdout,
         stderr=result.stderr,
+        stdout_complete=result.stdout_complete,
     )
 
 
@@ -75,7 +76,7 @@ def run_program(runner, program, entry, inputs: dict, limits: Limits):
                     stdout_hash=stdout_hash,
                     stdout_size=len(r.stdout),
                     stderr=r.stderr,
-                    stdout_complete=True,
+                    stdout_complete=r.stdout_complete,
                 )
             )
         store_many(stored)

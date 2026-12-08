@@ -1,8 +1,8 @@
-# ---------------------------------------------------------------------------
-# Testing system (hworker.testing).
-# Content-addressed: идентичность через хэши компонентов, значения — через
-# value_hash. Фрагмент для hworker/depot/objects.py (StoreObject определён выше).
-# ---------------------------------------------------------------------------
+
+
+
+
+
 
 
 class TestPackage(StoreObject):
@@ -162,6 +162,33 @@ class TestStatus(StoreObject):
         self.status = status
         self.reason = reason
         self.expected_output = expected_output
+
+
+class TestValidation(StoreObject):
+    """Кэш input-валидатора: ID = validation_key(validator_hash, input_hash)."""
+
+    __test__ = False
+    input_hash: str
+    validator_hash: str
+    status: str
+    reason: str
+    _public_fields: set[str] = StoreObject._public_fields | {"status"}
+    _is_versioned: bool = False
+
+    def __init__(
+        self,
+        input_hash: str = None,
+        validator_hash: str = None,
+        status: str = None,
+        reason: str = None,
+        **kwargs,
+    ):
+        kwargs.setdefault("USER_ID", "")
+        super().__init__(**kwargs)
+        self.input_hash = input_hash
+        self.validator_hash = validator_hash
+        self.status = status
+        self.reason = reason
 
 
 class RunResult(StoreObject):
