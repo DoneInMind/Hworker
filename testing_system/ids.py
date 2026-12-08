@@ -126,15 +126,16 @@ def outcome_key(run_h: str, exp_h: str, cmp_h: str) -> str:
     return recipe_key("outcome", run_h, exp_h, cmp_h)
 
 
-def round_digest(pkg_h: str, env_h: str, pool, solutions) -> str:
-    return json_digest(
-        {
-            "package": pkg_h,
-            "env": env_h,
-            "pool": sorted(pool),
-            "solutions": sorted((u, s["solution_hash"]) for u, s in solutions.items()),
-        }
-    )
+def pool_key(task: str, package_tag: str, entries) -> str:
+    return recipe_key("pool", task, package_tag, json_digest(sorted(entries)))
+
+
+def solutions_digest(solutions) -> str:
+    return json_digest(sorted((u, s["solution_hash"]) for u, s in solutions.items()))
+
+
+def round_digest(pkg_h: str, env_h: str, pool_id: str, sol_digest: str) -> str:
+    return recipe_key("round", pkg_h, env_h, pool_id, sol_digest)
 
 
 

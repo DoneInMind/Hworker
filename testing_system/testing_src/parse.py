@@ -52,8 +52,6 @@ def parse_homework(user: str, task: str, files, timestamp):
             source="student",
             input=data,
             input_hash=ids.digest(data),
-            claimed_output=b"",
-            has_output=False,
         )
         for name, data in sorted(tests.items())
     ]

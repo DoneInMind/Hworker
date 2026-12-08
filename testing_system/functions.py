@@ -45,6 +45,7 @@ _object_to_model_class: dict[type[objects.StoreObject], type[Base]] = {
     objects.RunResult: RunResult,
     objects.Outcome: Outcome,
     objects.Verdict: Verdict,
+    objects.Pool: Pool,
     objects.TestRun: TestRun,
 }
 

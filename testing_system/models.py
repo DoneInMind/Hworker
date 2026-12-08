@@ -49,8 +49,6 @@ class TestCase(Base):
     source: Mapped[str] = mapped_column(String)
     input: Mapped[bytes] = mapped_column(LargeBinary)
     input_hash: Mapped[str] = mapped_column(String)
-    claimed_output: Mapped[bytes] = mapped_column(LargeBinary)
-    has_output: Mapped[bool] = mapped_column(Boolean)
 
 
 class TestStatus(Base):
@@ -143,20 +141,30 @@ class Verdict(Base):
     run_ID: Mapped[str] = mapped_column(String)
 
 
+class Pool(Base):
+    __tablename__ = "pool"
+    __test__ = False
+    __table_args__ = (Index("ix_pool_package_tag", "package_tag"),)
+
+    package_tag: Mapped[str] = mapped_column(String)
+    entries: Mapped[list] = mapped_column(PickleType)
+
+
 class TestRun(Base):
     __tablename__ = "test_run"
     __test__ = False
     __table_args__ = (
         Index("ix_test_run_task_kind", "TASK_ID", "kind"),
         Index("ix_test_run_package_tag", "package_tag"),
+        Index("ix_test_run_pool", "pool_ID"),
         Index("ix_test_run_round_digest", "round_digest"),
     )
 
     kind: Mapped[str] = mapped_column(String)
     package_tag: Mapped[str] = mapped_column(String)
-    pool: Mapped[list] = mapped_column(PickleType)
-    solutions: Mapped[dict] = mapped_column(PickleType)
+    pool_ID: Mapped[str] = mapped_column(String)
+    solutions_digest: Mapped[str] = mapped_column(String)
+    solutions_count: Mapped[int] = mapped_column(Integer)
     round_digest: Mapped[str] = mapped_column(String)
     complete: Mapped[bool] = mapped_column(Boolean)
     env_hash: Mapped[str] = mapped_column(String)
-    missing: Mapped[list] = mapped_column(PickleType)

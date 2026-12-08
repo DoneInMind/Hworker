@@ -101,8 +101,6 @@ class TestCase(StoreObject):
     source: str
     input: bytes
     input_hash: str
-    claimed_output: bytes
-    has_output: bool
     _public_fields: set[str] = StoreObject._public_fields | {"name", "source", "input_hash"}
     _is_versioned: bool = True
 
@@ -112,8 +110,6 @@ class TestCase(StoreObject):
         source: str = None,
         input: bytes = None,
         input_hash: str = None,
-        claimed_output: bytes = None,
-        has_output: bool = None,
         **kwargs,
     ):
         super().__init__(**kwargs)
@@ -121,8 +117,6 @@ class TestCase(StoreObject):
         self.source = source
         self.input = input
         self.input_hash = input_hash
-        self.claimed_output = claimed_output
-        self.has_output = has_output
 
 
 class TestStatus(StoreObject):
@@ -317,18 +311,34 @@ class Verdict(StoreObject):
         self.run_ID = run_ID
 
 
+class Pool(StoreObject):
+    """Пул тестов раунда. ID = pool_key(task, package_tag, entries)."""
+
+    __test__ = False
+    package_tag: str
+    entries: list[str]
+    _public_fields: set[str] = StoreObject._public_fields | {"package_tag"}
+    _is_versioned: bool = False
+
+    def __init__(self, package_tag: str = None, entries: list = None, **kwargs):
+        kwargs.setdefault("USER_ID", "")
+        super().__init__(**kwargs)
+        self.package_tag = package_tag
+        self.entries = entries
+
+
 class TestRun(StoreObject):
     """Снимок команды тестирования. ID = "<task>:<kind>", версия по времени старта."""
 
     __test__ = False
     kind: str
     package_tag: str
-    pool: list[str]
-    solutions: dict
+    pool_ID: str
+    solutions_digest: str
+    solutions_count: int
     round_digest: str
     complete: bool
     env_hash: str
-    missing: list[str]
     _public_fields: set[str] = StoreObject._public_fields | {"kind", "round_digest", "complete"}
     _is_versioned: bool = True
 
@@ -336,21 +346,21 @@ class TestRun(StoreObject):
         self,
         kind: str = None,
         package_tag: str = None,
-        pool: list = None,
-        solutions: dict = None,
+        pool_ID: str = None,
+        solutions_digest: str = None,
+        solutions_count: int = None,
         round_digest: str = None,
         complete: bool = None,
         env_hash: str = None,
-        missing: list = None,
         **kwargs,
     ):
         kwargs.setdefault("USER_ID", "")
         super().__init__(**kwargs)
         self.kind = kind
         self.package_tag = package_tag
-        self.pool = pool
-        self.solutions = solutions
+        self.pool_ID = pool_ID
+        self.solutions_digest = solutions_digest
+        self.solutions_count = solutions_count
         self.round_digest = round_digest
         self.complete = complete
         self.env_hash = env_hash
-        self.missing = [] if missing is None else missing

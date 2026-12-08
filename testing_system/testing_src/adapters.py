@@ -128,7 +128,7 @@ def run_task_hworker(task: str, kind: str = "preliminary", runner=None, referenc
     }
 
     summary = run_task(task, kind, runner, package, solutions)
-    for user, solution in student_solutions.items():
+    for solution in student_solutions.values():
         if solution is not None:
-            summary.validators[user] = run_validators(solution)
+            run_validators(solution)
     return summary

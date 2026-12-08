@@ -4,7 +4,17 @@ import datetime
 from dataclasses import dataclass, field
 
 from ..depot import search, store_many
-from ..depot.objects import Criteria, Outcome, TestRun, Verdict
+from ..depot.objects import (
+    Criteria,
+    Outcome,
+    PackageStatus,
+    ParseReport,
+    Pool,
+    TestPackage,
+    TestRun,
+    TestStatus,
+    Verdict,
+)
 from . import ids
 from .execute import run_program
 from .mutation import qualify_mutants
@@ -32,7 +42,6 @@ class TaskSummary:
     users: dict = field(default_factory=dict)
     system_errors: int = 0
     missing: list = field(default_factory=list)
-    validators: dict = field(default_factory=dict)
 
 
 def interpret_pair(user, task, package, sol_h, in_h, result, expected, limits, prog_h, env_h, lim_h, cmp_h):
@@ -101,7 +110,14 @@ def limits_from_settings(package) -> Limits:
     )
 
 
-def run_task(task: str, kind: str = "preliminary", runner=None, package=None, solutions=None) -> TaskSummary:
+def run_task(
+    task: str,
+    kind: str = "preliminary",
+    runner=None,
+    package=None,
+    solutions=None,
+    diagnostics: bool = False,
+) -> TaskSummary:
     if package is None:
         raise ValueError("package is required")
 
@@ -111,13 +127,19 @@ def run_task(task: str, kind: str = "preliminary", runner=None, package=None, so
     env_h = environment_hash(runner, limits)
     summary = TaskSummary(task, kind)
 
+    def note(text):
+        if diagnostics:
+            summary.missing.append(text)
+
     status = qualify_package(package, env_h)
     store_many([package, status])
     summary.package_ok = status.ok
     if not status.ok:
         summary.system_errors += 1
-    summary.missing.extend(f"package:{e}" for e in status.errors)
-    summary.missing.extend(f"package:{w}" for w in status.warnings)
+    for error in status.errors:
+        note(f"package:{error}")
+    for warning in status.warnings:
+        note(f"package:{warning}")
 
     reports = {}
     cases = []
@@ -130,7 +152,7 @@ def run_task(task: str, kind: str = "preliminary", runner=None, package=None, so
         parsed_solutions[user] = solution
         summary.users[user] = UserSummary(parsed=report.ok)
         if not report.ok or not solution:
-            summary.missing.append(f"user:{user}")
+            note(f"user:{user}")
     store_many(list(reports.values()) + cases)
 
     package_files = getattr(package, "files", None)
@@ -140,17 +162,17 @@ def run_task(task: str, kind: str = "preliminary", runner=None, package=None, so
     }
     ref_inputs = {ids.digest(v): v for v in ref_tests.values()}
     if not ref_inputs:
-        summary.missing.append("reference_tests")
+        note("reference_tests")
 
     student_inputs = {c.input_hash: c.input for c in cases}
     all_inputs = {**ref_inputs, **student_inputs}
     if not all_inputs:
-        summary.missing.append("tests")
+        note("tests")
 
     statuses = qualify_inputs(package, all_inputs, runner, limits)
     for h, st in statuses.items():
         if st.status != "valid":
-            summary.missing.append(f"input:{h}")
+            note(f"input:{h}")
             if st.reason in ("no_reference", "reference_failed"):
                 summary.system_errors += 1
     pool = [h for h in all_inputs if statuses[h].status == "valid"]
@@ -162,12 +184,14 @@ def run_task(task: str, kind: str = "preliminary", runner=None, package=None, so
         if not report.ok or not solution:
             continue
         sol_info[user] = {"timestamp": report.timestamp, "solution_hash": report.solution_hash}
-        results, prog_h, env_h2, lim_h = run_program(runner, solution, "prog.py", {h: all_inputs[h] for h in pool}, limits)
+        results, prog_h, env_h2, lim_h = run_program(
+            runner, solution, "prog.py", {h: all_inputs[h] for h in pool}, limits
+        )
         counts = {}
         for h in pool:
             if h not in results or results[h].termination == "error":
                 summary.system_errors += 1
-                summary.missing.append(f"run:{h}")
+                note(f"run:{h}")
                 continue
             verdict, _, _ = interpret_pair(
                 user, task, package, report.solution_hash, h, results[h], statuses[h].expected_output,
@@ -180,22 +204,64 @@ def run_task(task: str, kind: str = "preliminary", runner=None, package=None, so
 
     summary.mutants = len(qualify_mutants(package, pool, runner, limits))
 
-    round_digest = ids.round_digest(package.package_tag, env_h, pool, sol_info)
+    pool_obj = Pool(
+        ID=ids.pool_key(task, package.package_tag, pool),
+        TASK_ID=task,
+        timestamp=datetime.datetime.now().timestamp(),
+        package_tag=package.package_tag,
+        entries=pool,
+    )
+    sol_digest = ids.solutions_digest(sol_info)
+    round_digest = ids.round_digest(package.package_tag, env_h, pool_obj.ID, sol_digest)
     store_many(
         [
+            pool_obj,
             TestRun(
                 ID=ids.test_run_id(task, kind),
                 TASK_ID=task,
                 timestamp=datetime.datetime.now().timestamp(),
                 kind=kind,
                 package_tag=package.package_tag,
-                pool=pool,
-                solutions=sol_info,
+                pool_ID=pool_obj.ID,
+                solutions_digest=sol_digest,
+                solutions_count=len(sol_info),
                 round_digest=round_digest,
                 complete=summary.system_errors == 0,
                 env_hash=env_h,
-                missing=list(summary.missing),
-            )
+            ),
         ]
     )
     return summary
+
+
+def diagnose_task(task: str, kind: str = "preliminary") -> list:
+    """Диагностика неполного раунда по запросу; O(n), но не в обычном прогоне."""
+    issues = []
+    run_ = search(TestRun, Criteria("ID", "==", ids.test_run_id(task, kind)), first=True)
+    if run_ is None:
+        return ["run:missing"]
+
+    package = search(TestPackage, Criteria("ID", "==", f"{task}@{run_.package_tag}"), first=True)
+    if package is not None:
+        status = search(PackageStatus, Criteria("ID", "==", package.ID), first=True)
+        if status is not None:
+            issues.extend(f"package:{item}" for item in status.errors)
+            issues.extend(f"package:{item}" for item in status.warnings)
+        files = package.files if isinstance(package.files, dict) else {}
+        if not any(k.startswith("tests/") and k.endswith(".in") for k in files):
+            issues.append("reference_tests")
+
+    for report in search(ParseReport, Criteria("TASK_ID", "==", task), actual=True):
+        if not report.ok:
+            issues.append(f"user:{report.USER_ID}")
+
+    pool = search(Pool, Criteria("ID", "==", run_.pool_ID), first=True)
+    if pool is not None:
+        for input_hash in pool.entries:
+            status = search(TestStatus, Criteria("input_hash", "==", input_hash), first=True)
+            if status is None or status.status != "valid":
+                issues.append(f"input:{input_hash}")
+
+    if not run_.complete:
+        issues.append("run:incomplete")
+    return issues
