@@ -1,10 +1,9 @@
-"""Формирование прогонов: ключи, кэш RunResult, пакетный запуск (минимально)."""
-
 import datetime
 
 from ..depot import search, store_many
 from ..depot.objects import Criteria, RunResult
 from . import ids
+from .dbutil import search_in
 from .runner import Limits, RawResult
 from .verdict import failure_class
 
@@ -23,24 +22,20 @@ def to_raw(result: RunResult) -> RawResult:
         stdout=result.stdout,
         stderr=result.stderr,
         stdout_complete=result.stdout_complete,
+        value_hash=result.value_hash,
+        stdout_hash=result.stdout_hash,
     )
 
 
-def run_program(runner, program, entry, inputs: dict, limits: Limits):
-    """Запускает program на inputs (input_hash -> bytes), переиспользуя кэш.
-
-    Возвращает (results: dict[input_hash, RawResult], program_hash, env_h, limits_h).
-    """
+def run_program_batch(runner, program, entry, inputs: dict, limits: Limits):
     program_hash = ids.files_digest(program, entry)
     lim_h = ids.limits_hash(limits.as_dict())
     env_h = environment_hash(runner, limits)
     keys = {h: ids.run_key(program_hash, h, lim_h, env_h) for h in inputs}
 
     cached = {}
-    for i in range(0, len(keys), 500):
-        batch = list(keys.values())[i:i + 500]
-        for rr in search(RunResult, Criteria("ID", "in", batch)):
-            cached[rr.ID] = rr
+    for rr in search_in(RunResult, "ID", keys.values()):
+        cached[rr.ID] = rr
 
     results = {}
     todo = {}
@@ -55,9 +50,11 @@ def run_program(runner, program, entry, inputs: dict, limits: Limits):
         now = datetime.datetime.now().timestamp()
         stored = []
         for h, r in zip(todo, raw):
-            results[h] = r
             stdout_hash = ids.digest(r.stdout)
             value_hash = ids.run_value_hash(r.termination, r.exit_code, stdout_hash, failure_class(r))
+            r.stdout_hash = stdout_hash
+            r.value_hash = value_hash
+            results[h] = r
             stored.append(
                 RunResult(
                     ID=keys[h],
@@ -81,4 +78,10 @@ def run_program(runner, program, entry, inputs: dict, limits: Limits):
             )
         store_many(stored)
 
+    computed = {h: h in todo for h in keys}
+    return results, program_hash, env_h, lim_h, computed
+
+
+def run_program(runner, program, entry, inputs: dict, limits: Limits):
+    results, program_hash, env_h, lim_h, _computed = run_program_batch(runner, program, entry, inputs, limits)
     return results, program_hash, env_h, lim_h

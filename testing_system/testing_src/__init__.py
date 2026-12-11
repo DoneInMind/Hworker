@@ -1,5 +1,3 @@
-"""hworker.testing — новая тестирующая система (минимальный каркас)."""
-
 from .package import make_package
 from .pipeline import TaskSummary, run_task
 from .runner import Limits, PosixSandboxRunner, StubRunner, SubprocessRunner, make_runner

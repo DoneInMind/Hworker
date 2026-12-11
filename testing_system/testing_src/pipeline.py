@@ -1,5 +1,3 @@
-"""Конвейер одного задания: package -> parse -> qualify -> run -> verdict."""
-
 import datetime
 from dataclasses import dataclass, field
 
@@ -16,6 +14,7 @@ from ..depot.objects import (
     Verdict,
 )
 from . import ids
+from .dbutil import search_in
 from .execute import run_program
 from .mutation import qualify_mutants
 from .parse import parse_homework
@@ -44,9 +43,14 @@ class TaskSummary:
     missing: list = field(default_factory=list)
 
 
+def _run_value_hash(result) -> str:
+    if getattr(result, "value_hash", ""):
+        return result.value_hash
+    return ids.run_value_hash(result.termination, result.exit_code, ids.digest(result.stdout), failure_class(result))
+
+
 def interpret_pair(user, task, package, sol_h, in_h, result, expected, limits, prog_h, env_h, lim_h, cmp_h):
-    """Интерпретация одной пары с outcome-нормализацией и кэшем."""
-    run_h = ids.run_value_hash(result.termination, result.exit_code, ids.digest(result.stdout), failure_class(result))
+    run_h = _run_value_hash(result)
     exp_h = ids.expected_value_hash(expected)
 
     okey = ids.outcome_key(run_h, exp_h, cmp_h)
@@ -92,6 +96,66 @@ def interpret_pair(user, task, package, sol_h, in_h, result, expected, limits, p
     return verdict, fact_computed, outcome_computed
 
 
+def interpret_pairs(pairs):
+    specs = []
+    for user, task, package, sol_h, in_h, result, expected, limits, prog_h, env_h, lim_h, cmp_h in pairs:
+        run_h = _run_value_hash(result)
+        exp_h = ids.expected_value_hash(expected)
+        okey = ids.outcome_key(run_h, exp_h, cmp_h)
+        fkey = ids.verdict_key(user, task, sol_h, in_h)
+        run_id = ids.run_key(prog_h, in_h, lim_h, env_h)
+        specs.append((user, task, package, sol_h, in_h, result, expected, limits, run_h, exp_h, okey, fkey, run_id))
+
+    okeys = list({s[10] for s in specs})
+    fkeys = list({s[11] for s in specs})
+    outcomes = {o.ID: o for o in search_in(Outcome, "ID", okeys)}
+    facts = {v.ID: v for v in search_in(Verdict, "ID", fkeys)}
+
+    to_store = []
+    results = []
+    for user, task, package, sol_h, in_h, result, expected, limits, run_h, exp_h, okey, fkey, run_id in specs:
+        ocached = outcomes.get(okey)
+        outcome_computed = ocached is None
+        if ocached is None:
+            verdict = interpret(result, expected, limits.time)
+            to_store.append(
+                Outcome(
+                    ID=okey,
+                    timestamp=datetime.datetime.now().timestamp(),
+                    verdict=verdict,
+                    run_value_hash=run_h,
+                    expected_value_hash=exp_h,
+                    compare_hash=cmp_h,
+                )
+            )
+            outcomes[okey] = to_store[-1]
+        else:
+            verdict = ocached.verdict
+
+        fcached = facts.get(fkey)
+        fact_computed = fcached is None or fcached.run_value_hash != run_h or fcached.expected_value_hash != exp_h
+        if fact_computed:
+            to_store.append(
+                Verdict(
+                    ID=fkey,
+                    USER_ID=user,
+                    TASK_ID=task,
+                    timestamp=datetime.datetime.now().timestamp(),
+                    solution_hash=sol_h,
+                    input_hash=in_h,
+                    run_value_hash=run_h,
+                    expected_value_hash=exp_h,
+                    package_tag=package.package_tag,
+                    run_ID=run_id,
+                )
+            )
+            facts[fkey] = to_store[-1]
+        results.append((verdict, fact_computed, outcome_computed))
+
+    store_many(to_store)
+    return results
+
+
 def limits_from_settings(package) -> Limits:
     settings = getattr(package, "settings", None)
     settings = settings if isinstance(settings, dict) else {}
@@ -108,6 +172,22 @@ def limits_from_settings(package) -> Limits:
         output=number("output_limit", 0, int),
         wall=number("wall_limit", 0.0, float),
     )
+
+
+def _fill_summary_from_facts(task, cmp_h, summary):
+    facts = list(search(Verdict, Criteria("TASK_ID", "==", task)))
+    if not facts:
+        return
+    okeys = [ids.outcome_key(f.run_value_hash, f.expected_value_hash, cmp_h) for f in facts]
+    verdicts = {o.ID: o.verdict for o in search_in(Outcome, "ID", okeys)}
+    for f, okey in zip(facts, okeys):
+        verdict = verdicts.get(okey)
+        if verdict is None:
+            continue
+        us = summary.users.setdefault(f.USER_ID, UserSummary())
+        us.verdicts[verdict] = us.verdicts.get(verdict, 0) + 1
+        us.passed = us.verdicts.get("OK", 0)
+        us.total = sum(us.verdicts.values())
 
 
 def run_task(
@@ -178,31 +258,11 @@ def run_task(
     pool = [h for h in all_inputs if statuses[h].status == "valid"]
     summary.pool = len(pool)
 
-    sol_info = {}
-    for user, solution in parsed_solutions.items():
-        report = reports[user]
-        if not report.ok or not solution:
-            continue
-        sol_info[user] = {"timestamp": report.timestamp, "solution_hash": report.solution_hash}
-        results, prog_h, env_h2, lim_h = run_program(
-            runner, solution, "prog.py", {h: all_inputs[h] for h in pool}, limits
-        )
-        counts = {}
-        for h in pool:
-            if h not in results or results[h].termination == "error":
-                summary.system_errors += 1
-                note(f"run:{h}")
-                continue
-            verdict, _, _ = interpret_pair(
-                user, task, package, report.solution_hash, h, results[h], statuses[h].expected_output,
-                limits, prog_h, env_h2, lim_h, cmp,
-            )
-            counts[verdict] = counts.get(verdict, 0) + 1
-        summary.users[user].verdicts = counts
-        summary.users[user].passed = counts.get("OK", 0)
-        summary.users[user].total = sum(counts.values())
-
-    summary.mutants = len(qualify_mutants(package, pool, runner, limits))
+    sol_info = {
+        user: {"timestamp": reports[user].timestamp, "solution_hash": reports[user].solution_hash}
+        for user, solution in parsed_solutions.items()
+        if reports[user].ok and solution
+    }
 
     pool_obj = Pool(
         ID=ids.pool_key(task, package.package_tag, pool),
@@ -213,6 +273,42 @@ def run_task(
     )
     sol_digest = ids.solutions_digest(sol_info)
     round_digest = ids.round_digest(package.package_tag, env_h, pool_obj.ID, sol_digest)
+
+    prev = search(TestRun, Criteria("round_digest", "==", round_digest), first=True)
+    if prev is not None and prev.complete:
+        summary.mutants = 0
+        _fill_summary_from_facts(task, cmp, summary)
+        return summary
+
+    pair_specs = []
+    for user, solution in parsed_solutions.items():
+        report = reports[user]
+        if not report.ok or not solution:
+            continue
+        results, prog_h, env_h2, lim_h = run_program(
+            runner, solution, "prog.py", {h: all_inputs[h] for h in pool}, limits
+        )
+        for h in pool:
+            if h not in results or results[h].termination == "error":
+                summary.system_errors += 1
+                note(f"run:{h}")
+                continue
+            pair_specs.append(
+                (
+                    user, task, package, report.solution_hash, h, results[h], statuses[h].expected_output,
+                    limits, prog_h, env_h2, lim_h, cmp,
+                )
+            )
+
+    pair_results = interpret_pairs(pair_specs)
+    for (user, *_rest), (verdict, _fc, _oc) in zip(pair_specs, pair_results):
+        counts = summary.users[user].verdicts
+        counts[verdict] = counts.get(verdict, 0) + 1
+        summary.users[user].passed = counts.get("OK", 0)
+        summary.users[user].total = sum(counts.values())
+
+    summary.mutants = len(qualify_mutants(package, pool, runner, limits))
+
     store_many(
         [
             pool_obj,
@@ -235,7 +331,6 @@ def run_task(
 
 
 def diagnose_task(task: str, kind: str = "preliminary") -> list:
-    """Диагностика неполного раунда по запросу; O(n), но не в обычном прогоне."""
     issues = []
     run_ = search(TestRun, Criteria("ID", "==", ids.test_run_id(task, kind)), first=True)
     if run_ is None:

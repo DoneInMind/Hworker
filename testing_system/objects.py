@@ -6,10 +6,7 @@
 
 
 class TestPackage(StoreObject):
-    """Пакет преподавателя. ID = "<task>@<package_tag>".
-
-    package_tag — версия пакета для provenance; статусы/вердикты его в ключ
-    не включают, а зависят от компонентных хэшей (reference/validator/settings)."""
+    """Пакет преподавателя."""
 
     __test__ = False
     package_tag: str
@@ -48,7 +45,7 @@ class TestPackage(StoreObject):
 
 
 class PackageStatus(StoreObject):
-    """Результат квалификации пакета. ID = ID пакета. env_hash — окружение."""
+    """Результат квалификации пакета."""
 
     ok: bool
     errors: list[str]
@@ -74,7 +71,7 @@ class PackageStatus(StoreObject):
 
 
 class ParseReport(StoreObject):
-    """Результат разбора одной версии домашки. ID = "<user>:<task>", версия по timestamp."""
+    """Результат разбора посылки."""
 
     homework_ID: str
     ok: bool
@@ -94,7 +91,7 @@ class ParseReport(StoreObject):
 
 
 class TestCase(StoreObject):
-    """Тест автора. ID = "<author>:<task>/<name>", версия по timestamp теста."""
+    """Тест автора."""
 
     __test__ = False
     name: str
@@ -120,10 +117,7 @@ class TestCase(StoreObject):
 
 
 class TestStatus(StoreObject):
-    """Квалификация входа. ID = status_key(input_hash, decision_value, expected_value).
-
-    env_hash — окружение, в котором получено решение. Если окружение изменилось,
-    статус считается промахом кэша и переквалифицируется."""
+    """Квалификация входа."""
 
     __test__ = False
     input_hash: str
@@ -159,7 +153,7 @@ class TestStatus(StoreObject):
 
 
 class TestValidation(StoreObject):
-    """Кэш input-валидатора: ID = validation_key(validator_hash, input_hash)."""
+    """Кэш input-валидатора."""
 
     __test__ = False
     input_hash: str
@@ -186,10 +180,7 @@ class TestValidation(StoreObject):
 
 
 class RunResult(StoreObject):
-    """Сырой прогон. ID = run_key(program_hash, input_hash, limits_hash, env_hash).
-
-    value_hash — семантическое значение прогона (termination/exit/stdout/failure);
-    метрики cpu/wall/max_rss в него не входят."""
+    """Сырой прогон."""
 
     program_hash: str
     input_hash: str
@@ -249,10 +240,7 @@ class RunResult(StoreObject):
 
 
 class Outcome(StoreObject):
-    """Чистая интерпретация одного результата. ID = outcome_key(run, expected, compare).
-
-    Одна строка на различную сигнатуру: смена compare пересчитывает только
-    различные сигнатуры, а не все пары."""
+    """Интерпретация результата."""
 
     verdict: str
     run_value_hash: str
@@ -279,9 +267,7 @@ class Outcome(StoreObject):
 
 
 class Verdict(StoreObject):
-    """Факт-вердикт: кто, какое решение, на каком входе. ID = verdict_key(user, task, solution, input).
-
-    Строка вердикта живёт в Outcome; здесь только сигнатура (run_value, expected_value)."""
+    """Факт-вердикт."""
 
     solution_hash: str
     input_hash: str
@@ -312,7 +298,7 @@ class Verdict(StoreObject):
 
 
 class Pool(StoreObject):
-    """Пул тестов раунда. ID = pool_key(task, package_tag, entries)."""
+    """Пул тестов раунда."""
 
     __test__ = False
     package_tag: str
@@ -328,7 +314,7 @@ class Pool(StoreObject):
 
 
 class TestRun(StoreObject):
-    """Снимок команды тестирования. ID = "<task>:<kind>", версия по времени старта."""
+    """Снимок команды тестирования."""
 
     __test__ = False
     kind: str

@@ -22,7 +22,7 @@ text = open(obj_path, encoding="utf-8").read()
 text = text.replace('"startswith": "startswith",', '"startswith": "startswith",\n        "in": "in_",')
 open(obj_path, "w", encoding="utf-8").write(text)
 
-# functions.py — полная замена
+# functions.py: полная замена
 shutil.copy("functions.py", os.path.join(WORK, "hworker", "depot", "database", "functions.py"))
 
 # экспорт store_many

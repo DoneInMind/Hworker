@@ -1,14 +1,3 @@
-"""Система запуска: заглушка, кроссплатформенный subprocess и POSIX-песочница.
-
-Уровни:
-  - StubRunner          — эхо, для нулевых тестов;
-  - SubprocessRunner    — кроссплатформенный single-shot запуск с таймаутом;
-  - PosixSandboxRunner  — то же + rlimits и убийство группы процессов (Linux/macOS).
-
-Исполнение всегда single-shot: WA/RE/TLE — это результат, а не повод
-перезапускать тест. Повторы допустимы только для инфраструктурных сбоев
-и делаются уровнем выше (оркестратор), не здесь.
-"""
 
 import math
 import os
@@ -48,6 +37,8 @@ class RawResult:
     stdout: bytes = b""
     stderr: bytes = b""
     stdout_complete: bool = True
+    value_hash: str = ""
+    stdout_hash: str = ""
 
 
 class StubRunner:
@@ -58,18 +49,14 @@ class StubRunner:
         return {"runner": self.name}
 
     def run_batch(self, files, entry, inputs, limits, env=None):
-
         return [RawResult(stdout=data) for data in inputs]
 
 
 class SubprocessRunner:
-    """Кроссплатформенный single-shot раннер: subprocess + таймаут."""
-
     name = "subprocess"
     version = "1"
 
     def environment(self) -> dict:
-
         return {
             "runner": self.name,
             "runner_version": self.version,
@@ -170,8 +157,6 @@ class SubprocessRunner:
 
 
 class PosixSandboxRunner(SubprocessRunner):
-    """POSIX-усиление: rlimits, отдельная сессия и убийство группы процессов."""
-
     name = "posix-sandbox"
 
     def _popen_kwargs(self, limits: Limits) -> dict:
@@ -207,7 +192,6 @@ class PosixSandboxRunner(SubprocessRunner):
 
 
 def make_runner():
-    """Выбор реализации по платформе; единственное место с ветвлением по ОС."""
     if os.name == "posix":
         return PosixSandboxRunner()
     return SubprocessRunner()

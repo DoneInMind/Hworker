@@ -1,20 +1,17 @@
-"""Change-driven частичная инвалидация (шаг 2) + outcome-нормализация.
-
-По событию изменения пересчитывает только затронутые объекты. Вердикт
-разделён на Outcome (значение) и Verdict (факт): смена compare пересчитывает
-только различные сигнатуры, не трогая факты.
-"""
-
+"""Частичная инвалидация: retest_* пересчитывают только затронутые объекты."""
+import datetime
 from dataclasses import dataclass
 
 from ..depot import search, store_many
-from ..depot.objects import Criteria, RunResult, TestCase
+from ..depot.objects import Criteria, Outcome, RunResult, TestCase, TestStatus, Verdict
 from . import ids
-from .execute import run_program
+from .dbutil import search_in
+from .execute import run_program_batch, to_raw
 from .parse import parse_homework
-from .pipeline import interpret_pair
-from .qualify import environment_hash, qualify_one
+from .pipeline import interpret_pairs
+from .qualify import qualify_inputs, qualify_one
 from .runner import Limits, StubRunner
+from .verdict import interpret
 
 
 @dataclass
@@ -54,41 +51,26 @@ class DeltaStats:
 
 
 def input_data(package) -> dict:
-    """Все входы текущего пула: эталонные из пакета + студенческие из depot."""
     data = {}
     for k, v in package.files.items():
         if k.startswith("tests/") and k.endswith(".in"):
             data[ids.digest(v)] = v
-    for c in search(TestCase, Criteria("TASK_ID", "==", package.TASK_ID)):
+    for c in search(TestCase, Criteria("TASK_ID", "==", package.TASK_ID), actual=True):
         data[c.input_hash] = c.input
     return data
-
-
-def _run_one(runner, solution, entry, h, data, limits):
-    prog_h = ids.files_digest(solution, entry)
-    lim_h = ids.limits_hash(limits.as_dict())
-    env_h = environment_hash(runner, limits)
-    key = ids.run_key(prog_h, h, lim_h, env_h)
-    cached = search(RunResult, Criteria("ID", "==", key), first=True)
-    computed = cached is None
-    results, prog_h2, env_h2, lim_h2 = run_program(runner, solution, entry, {h: data}, limits)
-    return results[h], prog_h2, env_h2, lim_h2, computed
-
-
-def _pair(user, task, package, sol_h, in_h, status, result, limits, prog_h, env_h, lim_h, cmp_h, stats):
-    _, fact_computed, outcome_computed = interpret_pair(
-        user, task, package, sol_h, in_h, result, status.expected_output, limits, prog_h, env_h, lim_h, cmp_h
-    )
-    stats.add_outcome(outcome_computed)
-    stats.add_fact(fact_computed)
 
 
 def _cmp(mode="exact", eps=1e-6):
     return ids.compare_hash(mode, eps)
 
 
+def _add_pair_stats(stats, pair_results):
+    for _verdict, fact_computed, outcome_computed in pair_results:
+        stats.add_outcome(outcome_computed)
+        stats.add_fact(fact_computed)
+
+
 def retest_solution(user, task, package, files, timestamp, runner=None, limits=None) -> DeltaStats:
-    """Решение изменилось: пересчитываем только пары этого решения."""
     runner = runner or StubRunner()
     limits = limits or Limits()
     cmp_h = _cmp()
@@ -97,71 +79,135 @@ def retest_solution(user, task, package, files, timestamp, runner=None, limits=N
     store_many([report] + cases)
     if not solution:
         return stats
+
     sol_h = report.solution_hash
-    for h, data in input_data(package).items():
-        status, computed = qualify_one(package, h, data, runner, limits)
+    inputs = input_data(package)
+
+    statuses = {}
+    for h, data in inputs.items():
+        st, computed = qualify_one(package, h, data, runner, limits)
+        statuses[h] = st
         stats.add_status(computed)
-        result, prog_h, env_h, lim_h, run_computed = _run_one(runner, solution, "prog.py", h, data, limits)
-        stats.add_run(run_computed)
-        _pair(user, task, package, sol_h, h, status, result, limits, prog_h, env_h, lim_h, cmp_h, stats)
+
+    results, prog_h, env_h, lim_h, computed_map = run_program_batch(runner, solution, "prog.py", inputs, limits)
+    for h in inputs:
+        stats.add_run(computed_map.get(h, False))
+
+    specs = []
+    for h, result in results.items():
+        if result.termination == "error":
+            continue
+        specs.append((user, task, package, sol_h, h, result, statuses[h].expected_output, limits, prog_h, env_h, lim_h, cmp_h))
+
+    _add_pair_stats(stats, interpret_pairs(specs))
     return stats
 
 
 def retest_test(task, package, input_hash, data, runner, limits, solutions) -> DeltaStats:
-    """Тест изменился: пересчитываем только пары, где назначен этот вход."""
     cmp_h = _cmp()
     stats = DeltaStats()
     status, computed = qualify_one(package, input_hash, data, runner, limits)
     stats.add_status(computed)
+
+    specs = []
     for user, info in solutions.items():
         report, _, solution = parse_homework(user, task, info["files"], info["timestamp"])
         if not solution:
             continue
-        result, prog_h, env_h, lim_h, run_computed = _run_one(runner, solution, "prog.py", input_hash, data, limits)
-        stats.add_run(run_computed)
-        _pair(user, task, package, report.solution_hash, input_hash, status, result, limits, prog_h, env_h, lim_h, cmp_h, stats)
+        results, prog_h, env_h, lim_h, computed_map = run_program_batch(
+            runner, solution, "prog.py", {input_hash: data}, limits
+        )
+        stats.add_run(computed_map.get(input_hash, False))
+        result = results.get(input_hash)
+        if result is None or result.termination == "error":
+            continue
+        specs.append((user, task, package, report.solution_hash, input_hash, result, status.expected_output,
+                      limits, prog_h, env_h, lim_h, cmp_h))
+
+    _add_pair_stats(stats, interpret_pairs(specs))
     return stats
 
 
 def retest_reference(task, package, runner, limits, solutions) -> DeltaStats:
-    """Эталон изменился: пересчитываем expected; факты трогаем только там,
-    где изменился expected (cutoff по хэшу значения)."""
     cmp_h = _cmp()
     stats = DeltaStats()
     inputs = input_data(package)
-    statuses = {}
-    for h, data in inputs.items():
-        st, computed = qualify_one(package, h, data, runner, limits)
-        stats.add_status(computed)
-        statuses[h] = st
+
+    # Старый expected (latest) до переквалификации.
+    old_by_input = {}
+    for o in search_in(TestStatus, "input_hash", list(inputs)):
+        old_by_input.setdefault(o.input_hash, o)
+
+    new_statuses = qualify_inputs(package, inputs, runner, limits)
+    affected = [
+        h for h in inputs
+        if old_by_input.get(h) is None or old_by_input.get(h).expected_value_hash != new_statuses[h].expected_value_hash
+    ]
+
+    specs = []
+    affected_data = {h: inputs[h] for h in affected}
     for user, info in solutions.items():
         report, _, solution = parse_homework(user, task, info["files"], info["timestamp"])
         if not solution:
             continue
-        for h in inputs:
-            result, prog_h, env_h, lim_h, run_computed = _run_one(runner, solution, "prog.py", h, inputs[h], limits)
-            stats.add_run(run_computed)
-            _pair(user, task, package, report.solution_hash, h, statuses[h], result, limits, prog_h, env_h, lim_h, cmp_h, stats)
+        results, prog_h, env_h, lim_h, computed_map = run_program_batch(
+            runner, solution, "prog.py", affected_data, limits
+        )
+        for h in affected:
+            stats.add_run(computed_map.get(h, False))
+            result = results.get(h)
+            if result is None or result.termination == "error":
+                continue
+            specs.append((user, task, package, report.solution_hash, h, result, new_statuses[h].expected_output,
+                          limits, prog_h, env_h, lim_h, cmp_h))
+
+    _add_pair_stats(stats, interpret_pairs(specs))
     return stats
 
 
 def retest_compare(task, package, runner, limits, solutions, mode="exact", eps=1e-6) -> DeltaStats:
-    """Сравнение изменилось: пересчитываем только Outcome (различные сигнатуры),
-    факты-вердикты и прогоны не трогаем."""
     cmp_h = _cmp(mode, eps)
     stats = DeltaStats()
-    inputs = input_data(package)
-    statuses = {}
-    for h, data in inputs.items():
-        st, computed = qualify_one(package, h, data, runner, limits)
-        stats.add_status(computed)
-        statuses[h] = st
-    for user, info in solutions.items():
-        report, _, solution = parse_homework(user, task, info["files"], info["timestamp"])
-        if not solution:
+
+    facts = list(search(Verdict, Criteria("TASK_ID", "==", task)))
+    sigs = {(f.run_value_hash, f.expected_value_hash) for f in facts}
+    if not sigs:
+        return stats
+
+    run_vals = list({r for r, _e in sigs})
+    exp_vals = list({e for _r, e in sigs})
+
+    run_by_value = {}
+    for rr in search_in(RunResult, "value_hash", run_vals):
+        run_by_value.setdefault(rr.value_hash, rr)
+    expected_by_value = {}
+    for st in search_in(TestStatus, "expected_value_hash", exp_vals):
+        expected_by_value.setdefault(st.expected_value_hash, st)
+
+    keys = [ids.outcome_key(r, e, cmp_h) for r, e in sigs]
+    existing = {o.ID for o in search_in(Outcome, "ID", keys)}
+
+    to_store = []
+    for r, e in sigs:
+        key = ids.outcome_key(r, e, cmp_h)
+        if key in existing:
             continue
-        for h in inputs:
-            result, prog_h, env_h, lim_h, run_computed = _run_one(runner, solution, "prog.py", h, inputs[h], limits)
-            stats.add_run(run_computed)
-            _pair(user, task, package, report.solution_hash, h, statuses[h], result, limits, prog_h, env_h, lim_h, cmp_h, stats)
+        rr = run_by_value.get(r)
+        st = expected_by_value.get(e)
+        if rr is None or st is None:
+            continue
+        verdict = interpret(to_raw(rr), st.expected_output, limits.time)
+        to_store.append(
+            Outcome(
+                ID=key,
+                timestamp=datetime.datetime.now().timestamp(),
+                verdict=verdict,
+                run_value_hash=r,
+                expected_value_hash=e,
+                compare_hash=cmp_h,
+            )
+        )
+
+    stats.outcomes_recomputed = len(to_store)
+    store_many(to_store)
     return stats

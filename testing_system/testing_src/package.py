@@ -1,5 +1,3 @@
-"""Пакет задания: сборка TestPackage из каталога файлов (минимально)."""
-
 import datetime
 
 from ..depot.objects import TestPackage

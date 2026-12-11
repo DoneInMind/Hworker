@@ -1,15 +1,10 @@
-"""Мост HWorker -> hworker.testing.
-
-Единственное место, которое знает про старые Homework/Solution/Check.
-Ядро (pipeline/package/qualify) остаётся независимым от них.
-"""
-
 import datetime
 
 from ..check.validate import validate_wo_store
 from ..config import get_task_info
-from ..depot import search, store
+from ..depot import search, store_many
 from ..depot.objects import Check, CheckCategoryEnum, Criteria, Homework, Solution
+from .dbutil import search_in
 from .package import make_package
 from .pipeline import run_task
 
@@ -33,12 +28,6 @@ def _jsonable(value):
 
 
 def package_from_teacher(task: str, teacher_solution: Solution, teacher_checks: list, settings: dict = None):
-    """Собирает TestPackage из Solution/Check преподавателя.
-
-    reference/ — все не-check файлы преподавателя (там уже есть prog.py),
-    tests/*.in — runtime-тесты преподавателя (эталонные тесты опциональны),
-    validator.py — input-валидатор из input_validator.py, если он есть.
-    """
     if teacher_solution is None:
         raise ValueError("teacher solution is required")
 
@@ -70,7 +59,6 @@ def package_from_teacher(task: str, teacher_solution: Solution, teacher_checks: 
 
 
 def solutions_from_homeworks(homeworks: list, exclude: str = None) -> dict:
-    """Homework.content -> {user: {files, timestamp}} для run_task."""
     solutions = {}
     for hw in homeworks:
         if exclude is not None and hw.USER_ID == exclude:
@@ -81,19 +69,18 @@ def solutions_from_homeworks(homeworks: list, exclude: str = None) -> dict:
 
 
 def run_validators(solution: Solution) -> list:
-    """Запускает существующие Check(category=validate) и сохраняет CheckResult.
-
-    Допуск/балл остаётся за старым score: мы лишь продуцируем те же CheckResult,
-    что и hworker.check.validate.validate.
-    """
     results = []
-    for check_id in (solution.checks or {}):
-        checker = search(Check, Criteria("ID", "==", check_id), first=True)
+    check_ids = list(solution.checks or {})
+    checkers = {c.ID: c for c in search_in(Check, "ID", check_ids)}
+    to_store = []
+    for check_id in check_ids:
+        checker = checkers.get(check_id)
         if checker is None or checker.category != CheckCategoryEnum.validate:
             continue
         result = validate_wo_store(checker, solution)
-        store(result)
+        to_store.append(result)
         results.append(result)
+    store_many(to_store)
     return results
 
 
@@ -105,11 +92,6 @@ def run_task_hworker(
     settings: dict = None,
     diagnostics: bool = False,
 ):
-    """Входная точка модуля для старых объектов HWorker.
-
-    Берёт Homework задачи из депота, строит TestPackage из Homework
-    преподавателя и solutions из остальных Homework, затем вызывает run_task.
-    """
     from .. import make
 
     info = settings if settings is not None else get_task_info(task)

@@ -1,12 +1,4 @@
-"""Идентификаторы и ключи тестирующей системы.
-
-Два уровня идентичности:
-  recipe_key(tag, ...) — «как вычислить»: хэши прямых зависимостей + параметры;
-  value_hash(...)      — «что получилось»: хэш значения объекта.
-
-Родители включают в свой ключ хэш *значения* зависимости (а не её рецепт),
-поэтому изменение рецепта без изменения значения не инвалидирует потомков.
-"""
+"""Ключи и хэши тестирующей системы."""
 import hashlib
 import json
 
@@ -15,12 +7,10 @@ REFERENCE_AUTHOR = "package"
 
 
 def digest(data: bytes) -> str:
-    """SHA-256 от байтов, 64 hex."""
     return hashlib.sha256(data).hexdigest()
 
 
 def files_digest(files: dict[str, bytes], entry: str = "") -> str:
-    """Хэш набора файлов (POSIX-пути + содержимое), не зависит от порядка."""
     h = hashlib.sha256(entry.encode() + b"\0")
     for path in sorted(files):
         h.update(path.encode() + b"\0" + digest(files[path]).encode() + b"\0")
@@ -28,15 +18,11 @@ def files_digest(files: dict[str, bytes], entry: str = "") -> str:
 
 
 def json_digest(obj) -> str:
-    """Хэш JSON-сериализуемого описания (settings/environment)."""
     return digest(json.dumps(obj, sort_keys=True, ensure_ascii=False, default=str).encode())
 
 
 def recipe_key(tag: str, *parts) -> str:
-    """Непрозрачный ключ-рецепт: тег + компоненты/параметры прямых зависимостей."""
     return digest(json.dumps([tag, *parts], ensure_ascii=False, sort_keys=False).encode())
-
-
 
 
 def reference_hash(files: dict[str, bytes]) -> str:
@@ -75,8 +61,6 @@ def package_tag(ref_h: str, val_h: str, set_h: str, ref_tests_h: str, neg_h: str
     return recipe_key("package", ref_h, val_h, set_h, ref_tests_h, neg_h)
 
 
-
-
 def expected_value_hash(stdout: bytes) -> str:
     return digest(stdout)
 
@@ -89,8 +73,6 @@ def run_value_hash(termination: str, exit_code: int, stdout_hash: str, failure_c
     return json_digest(
         {"termination": termination, "exit_code": exit_code, "stdout": stdout_hash, "failure": failure_class}
     )
-
-
 
 
 def expected_key(in_h: str, ref_h: str, lim_h: str, env_h: str) -> str:
@@ -116,13 +98,10 @@ def run_key(prog_h: str, in_h: str, lim_h: str, env_h: str) -> str:
 
 
 def verdict_key(user: str, task: str, sol_h: str, in_h: str) -> str:
-
-
     return recipe_key("verdict", user, task, sol_h, in_h)
 
 
 def outcome_key(run_h: str, exp_h: str, cmp_h: str) -> str:
-
     return recipe_key("outcome", run_h, exp_h, cmp_h)
 
 
@@ -136,8 +115,6 @@ def solutions_digest(solutions) -> str:
 
 def round_digest(pkg_h: str, env_h: str, pool_id: str, sol_digest: str) -> str:
     return recipe_key("round", pkg_h, env_h, pool_id, sol_digest)
-
-
 
 
 def package_id(task: str, tag: str) -> str:

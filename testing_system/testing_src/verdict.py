@@ -1,8 +1,4 @@
-"""Интерпретатор результатов: сравнение вывода и вердикт (минимально)."""
-
-
 def failure_class(result) -> str:
-    """Нормализованный класс сбоя; входит в value_hash прогона."""
     if result.termination == "exited" and result.exit_code == 0:
         return "none"
     return "error"

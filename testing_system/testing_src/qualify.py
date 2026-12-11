@@ -1,5 +1,3 @@
-"""Квалификация пакета и входов: обязательный эталонный код как источник ожидания."""
-
 import datetime
 import importlib.util
 import tempfile
@@ -8,6 +6,7 @@ from pathlib import Path
 from ..depot import search, store_many
 from ..depot.objects import Criteria, PackageStatus, TestStatus, TestValidation
 from . import ids
+from .dbutil import search_in
 from .execute import run_program
 from .package import reference_files
 
@@ -48,7 +47,6 @@ def _expected_from_reference(package, input_hash: str, data: bytes, runner, limi
 
 
 def _run_input_validator(source: bytes, data: bytes) -> tuple[str, str]:
-    """Выполняет input-валидатор из пакета. Контракт: validator(data) -> bool | (bool, reason)."""
     with tempfile.TemporaryDirectory(prefix="hworker_input_validator_") as tmp:
         path = Path(tmp) / "validator.py"
         path.write_bytes(source)
@@ -100,7 +98,6 @@ def _input_validation(package, input_hash: str, data: bytes) -> tuple[str, str, 
 
 
 def qualify_one(package, input_hash: str, data: bytes, runner, limits) -> tuple[TestStatus, bool]:
-    """Квалификация одного входа с кэшем; ожидание — вывод эталона."""
     env_h = environment_hash(runner, limits)
     v_status, v_reason, vh = _input_validation(package, input_hash, data)
     if v_status != "valid":
@@ -141,8 +138,95 @@ def qualify_one(package, input_hash: str, data: bytes, runner, limits) -> tuple[
     return obj, True
 
 
+def _validate_inputs(package, inputs: dict) -> dict:
+    files = getattr(package, "files", None)
+    files = files if isinstance(files, dict) else {}
+    result = {h: ("valid", "", "") for h in inputs}
+    if "validator.py" not in files:
+        return result
+
+    vh = package.validator_hash
+    keys = {h: ids.validation_key(vh, h) for h in inputs}
+    existing = {o.ID: o for o in search_in(TestValidation, "ID", keys.values())}
+
+    to_run = {}
+    for h, key in keys.items():
+        cached = existing.get(key)
+        if cached is not None and cached.validator_hash == vh:
+            result[h] = (cached.status, cached.reason, vh)
+        else:
+            to_run[h] = key
+
+    if not to_run:
+        return result
+
+    to_store = []
+    for h, key in to_run.items():
+        status, reason = _run_input_validator(files["validator.py"], inputs[h])
+        result[h] = (status, reason, vh)
+        to_store.append(
+            TestValidation(
+                ID=key,
+                TASK_ID=package.TASK_ID,
+                timestamp=datetime.datetime.now().timestamp(),
+                input_hash=h,
+                validator_hash=vh,
+                status=status,
+                reason=reason,
+            )
+        )
+    store_many(to_store)
+    return result
+
+
 def qualify_inputs(package, inputs: dict, runner, limits) -> dict:
-    statuses = {}
+    env_h = environment_hash(runner, limits)
+    statuses: dict = {}
+
+    ref = reference_files(getattr(package, "files", None) or {})
+    has_reference = "prog.py" in ref
+    ref_run = run_program(runner, ref, "prog.py", inputs, limits)[0] if has_reference else {}
+
+    validations = _validate_inputs(package, inputs)
+    specs = {}
     for h, data in inputs.items():
-        statuses[h], _ = qualify_one(package, h, data, runner, limits)
+        v_status, v_reason, vh = validations[h]
+        if v_status != "valid":
+            status, reason, expected = "invalid", v_reason, b""
+        else:
+            result = ref_run.get(h)
+            if result is not None and result.termination == "exited" and result.exit_code == 0:
+                status, reason, expected = "valid", "", result.stdout
+            else:
+                status, reason, expected = "invalid", "reference_failed" if has_reference else "no_reference", b""
+
+        decision = ids.validity_value_hash(status, reason)
+        exp = ids.expected_value_hash(expected)
+        key = ids.status_key(h, decision, exp, vh)
+        specs[h] = (key, vh, decision, exp, status, reason, expected)
+
+    keys = [spec[0] for spec in specs.values()]
+    existing = {o.ID: o for o in search_in(TestStatus, "ID", keys)}
+
+    to_store = []
+    for h, (key, vh, decision, exp, status, reason, expected) in specs.items():
+        cached = existing.get(key)
+        if cached is not None and cached.env_hash == env_h:
+            statuses[h] = cached
+            continue
+        obj = TestStatus(
+            ID=key,
+            TASK_ID=package.TASK_ID,
+            timestamp=datetime.datetime.now().timestamp(),
+            input_hash=h,
+            env_hash=env_h,
+            decision_value_hash=decision,
+            expected_value_hash=exp,
+            status=status,
+            reason=reason,
+            expected_output=expected,
+        )
+        to_store.append(obj)
+        statuses[h] = obj
+    store_many(to_store)
     return statuses

@@ -1,18 +1,10 @@
-"""Database functions.
-
-Full replacement for hworker/depot/database/functions.py with the testing
-objects added and store_many() introduced.  It requires:
-  - the new objects in hworker/depot/objects.py;
-  - the new models in hworker/depot/database/models.py;
-  - Criteria condition "in" -> "in_" in hworker/depot/objects.py;
-  - store_many re-exported from hworker/depot/database/__init__.py and hworker/depot/__init__.py.
-"""
+"""Функции хранилища HWorker: search, store, store_many, delete."""
 import functools
 from operator import itemgetter
 from typing import Any, Iterable, Optional, TypeVar
 
 import sqlalchemy.exc
-from sqlalchemy import inspect
+from sqlalchemy import and_, inspect, or_
 from sqlalchemy.sql.elements import BinaryExpression
 
 import hworker.depot.objects as objects
@@ -35,7 +27,6 @@ _object_to_model_class: dict[type[objects.StoreObject], type[Base]] = {
     objects.Formula: Formula,
     objects.FinalScore: FinalScore,
     objects.UpdateTime: UpdateTime,
-
     objects.TestPackage: TestPackage,
     objects.PackageStatus: PackageStatus,
     objects.ParseReport: ParseReport,
@@ -97,17 +88,12 @@ def _create_object(
 
 def _parse_criteria(model: type[Base], criteria: objects.Criteria) -> BinaryExpression:
     model_field = getattr(model, criteria.field_name)
-
     model_method = getattr(model_field, criteria.get_condition_function())
-
     return model_method(criteria.field_value)
 
 
 def store(obj: ObjectSuccessor) -> None:
-    """Store object into database (legacy behaviour: database errors are logged, not raised).
-
-    :param obj: object to store
-    """
+    """Сохранить объект, заменяя запись с тем же ID (и timestamp для версионных)."""
     get_logger(__name__).debug(f"Stored {type(obj).__name__}: {str(obj)[:100]}")
 
     if not isinstance(obj, objects.StoreObject) or type(obj) == objects.StoreObject:
@@ -125,14 +111,12 @@ def store(obj: ObjectSuccessor) -> None:
             model_obj: Base = _translate_object_to_model(obj)
 
             if obj._is_versioned:
-
                 search_result = (
                     session.query(type(model_obj))
                     .where(type(model_obj).ID == obj.ID, type(model_obj).timestamp == obj.timestamp)
                     .first()
                 )
             else:
-
                 search_result = session.query(type(model_obj)).where(type(model_obj).ID == obj.ID).first()
 
             if search_result:
@@ -147,13 +131,7 @@ def store(obj: ObjectSuccessor) -> None:
 
 
 def store_many(objs: Iterable[ObjectSuccessor]) -> None:
-    """Store many objects using one session and the same replace semantics as store().
-
-    The engine uses SQLite in AUTOCOMMIT mode, so this is not one physical
-    transaction: a failure in the middle can leave earlier writes applied.
-    Testing facts are idempotent and are recomputed on the next run, but a
-    caller that needs atomicity must add an explicit transaction.
-    """
+    """Сохранить объекты одним батчем: пакетное удаление старых записей + add_all."""
     objs = list(objs)
     if not objs:
         return
@@ -163,17 +141,23 @@ def store_many(objs: Iterable[ObjectSuccessor]) -> None:
         none_field = [name for name, value in _get_fields_from_object(obj).items() if value is None]
         if obj.ID is None or obj.timestamp is None or none_field:
             raise ValueError(f"None fields in {type(obj).__name__} {obj.ID}: {', '.join(none_field) or 'ID/timestamp'}")
+
+    translated = [(obj, _translate_object_to_model(obj)) for obj in objs]
+
+    groups: dict[tuple[type[Base], bool], list[objects.StoreObject]] = {}
+    for obj, _model in translated:
+        groups.setdefault((type(_model), bool(obj._is_versioned)), []).append(obj)
+
     with get_Session().begin() as session:
-        for obj in objs:
-            model_obj: Base = _translate_object_to_model(obj)
-            model = type(model_obj)
-            query = session.query(model).where(model.ID == obj.ID)
-            if obj._is_versioned:
-                query = query.where(model.timestamp == obj.timestamp)
-            for old in query.all():
-                session.delete(old)
-            session.flush()
-            session.add(model_obj)
+        for (model, is_versioned), items in groups.items():
+            if is_versioned:
+                conds = [and_(model.ID == o.ID, model.timestamp == o.timestamp) for o in items]
+                session.query(model).filter(or_(*conds)).delete(synchronize_session=False)
+            else:
+                ids = list({o.ID for o in items})
+                session.query(model).filter(model.ID.in_(ids)).delete(synchronize_session=False)
+        session.add_all([m for _o, m in translated])
+
     get_logger(__name__).debug(f"Stored {len(objs)} objects")
 
 
@@ -184,15 +168,7 @@ def search(
     first: bool = False,
     actual: bool = False,
 ) -> Iterable[ObjectSuccessor] | Optional[ObjectSuccessor]:
-    """Search for object in database
-
-    :param obj_type: type of object to search
-    :param criteria: criteria for searching
-    :param return_fields: filter for return fields
-    :param first: return only first elem
-    :param actual: return only latest version of object (grouping them by id)
-    :return: iterator for found objects
-    """
+    """Найти объекты по criteria; first вернет один, actual - последнюю версию."""
     get_logger(__name__).debug(f"Searched for {obj_type.__name__}")
 
     model_type = type(_translate_object_to_model(obj_type))
@@ -203,23 +179,19 @@ def search(
             search_result = search_result.filter(*list(map(functools.partial(_parse_criteria, model_type), criteria)))
 
         if actual and obj_type().is_versioned():
-
             search_result = session.query(search_result.subquery()).group_by("ID")
 
         translator = functools.partial(_create_object, return_type=obj_type, return_fields=return_fields)
 
         if first:
-            return None if search_result.first() is None else translator(search_result.first())
+            row = search_result.first()
+            return None if row is None else translator(row)
 
-        return map(translator, search_result)
+        return [translator(row) for row in search_result.all()]
 
 
 def delete(obj_type: type[objects.StoreObject], *criteria: objects.Criteria) -> None:
-    """
-    Delete object from database
-    :param obj_type: type of object to delete or its instance
-    :param criteria: criteria for searching objects for delete
-    """
+    """Удалить объекты по criteria."""
     get_logger(__name__).debug(f"Deleted {str(obj_type)[:100]}")
 
     model_type = type(_translate_object_to_model(obj_type))

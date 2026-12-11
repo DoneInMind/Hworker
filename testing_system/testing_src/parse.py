@@ -1,5 +1,3 @@
-"""Разбор посылки: prog.py + check/NAME.in/.out -> решение и тесты."""
-
 import datetime
 
 from ..depot.objects import ParseReport, TestCase
